@@ -34,16 +34,12 @@ def parse_args() -> argparse.Namespace:
         "--mode",
         choices=("forward", "forward-backward", "train-step"),
         default="train-step",
-        help="Profile forward only, forward plus backward, or a full optimizer training step.",
     )
     args = parser.parse_args()
 
-    if args.vocab_size <= 0 or args.batch_size <= 0 or args.steps <= 0:
-        parser.error("--vocab-size, --batch-size, and --steps must be positive")
-    if args.warmup_steps < 0:
-        parser.error("--warmup-steps cannot be negative")
     if not torch.cuda.is_available():
         parser.error("Nsight Systems profiling requires a CUDA-enabled PyTorch environment")
+        
     return args
 
 @nvtx.range("scaled dot product attention")
