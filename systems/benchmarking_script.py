@@ -40,11 +40,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Benchmark a Basics Transformer forward/backward pass.")
     parser.add_argument("--vocab-size", type=int, default=10_000)
     parser.add_argument("--context-length", type=int, default=128)
-    parser.add_argument("--model_type", choices=("small", "large"), default="small")
+    parser.add_argument("--model_type", choices=("small", "medium"), default="small")
     parser.add_argument("--rope-theta", type=float, default=10_000.0)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--warmup-steps", type=int, default=5)
-    parser.add_argument("--steps", type=int, default=20)
+    parser.add_argument("--steps", type=int, default=10)
     parser.add_argument("--mode", choices=("forward", "forward-backward"), default="forward-backward")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     args = parser.parse_args()
@@ -59,40 +59,32 @@ def main() -> None:
     inputs = torch.randint(high=args.vocab_size,size=(args.batch_size, args.context_length),device=device)
     targets = torch.randint(high=args.vocab_size,size=(args.batch_size, args.context_length),device=device)
 
-    def forward_step() -> float:
+    def run_step() -> float:
         model.zero_grad(set_to_none=True)
         start = timeit.default_timer()
         logits = model(inputs)
         synchronize(device)
-        elapsed = timeit.default_timer() - start
-        del logits
-        return elapsed
+        if args.mode == "forward":
+            return timeit.default_timer() - start
+        del start
 
-    def backward_step() -> float:
-        model.zero_grad(set_to_none=True)
-        logits = model(inputs)
         loss = cross_entropy(logits.reshape(-1, args.vocab_size), targets.reshape(-1))
-        synchronize(device)
         start = timeit.default_timer()
         loss.backward()
         synchronize(device)
-        elapsed = timeit.default_timer() - start
-        del logits, loss
-        return elapsed
+        return timeit.default_timer() - start
 
-    for step in (forward_step, backward_step):
-        for _ in range(args.warmup_steps):
-            step()
+    for _ in range(args.warmup_steps):
+        run_step()
 
     print(
         f"model={args.model_type} device={device} "
         f"warmups={args.warmup_steps} steps={args.steps}"
     )
-    for name, step in (("forward", forward_step), ("backward", backward_step)):
-        timings = [step() for _ in range(args.steps)]
-        average = np.mean(timings)
-        std_dev = np.std(timings, ddof=1) if len(timings) > 1 else 0.0
-        print(f"{name}: mean={average * 1000:.3f} ms std={std_dev * 1000:.3f} ms")
+    timings = [run_step() for _ in range(args.steps)]
+    average = np.mean(timings)
+    std_dev = np.std(timings, ddof=1) if len(timings) > 1 else 0.0
+    print(f"mode={args.mode}: mean={average * 1000:.3f} ms std={std_dev * 1000:.3f} ms")
 
 
 if __name__ == "__main__":
