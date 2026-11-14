@@ -79,6 +79,7 @@ def main() -> None:
         help="Use full FP32 or CUDA BF16 autocast for the model forward pass.",
     )
     parser.add_argument("--memory_profile", action="store_true", help="Run memory profiling on benchmarking script")
+    parser.add_argument("--jit_compile", action="store_true", help="Run torch.compile(model)")
     args = parser.parse_args()
 
     if args.device == "auto":
@@ -97,6 +98,8 @@ def main() -> None:
             parser.error("--memory_profile requires --device cuda (or --device auto with CUDA available)")
 
     model = init_model(args, device)
+    if args.jit_compile:
+        model = torch.compile(model)
     optimizer = AdamW(model.parameters())
 
     inputs = torch.randint(high=args.vocab_size,size=(args.batch_size, args.context_length),device=device)
@@ -130,7 +133,7 @@ def main() -> None:
         start = timeit.default_timer()
         optimizer.step()
         synchronize(device)
-        return timeit.default_timer - start
+        return timeit.default_timer() - start
 
     for _ in range(args.warmup_steps):
         run_step()
