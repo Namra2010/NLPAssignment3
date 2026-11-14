@@ -9,6 +9,7 @@ import numpy as np
 sys.path.append(str(pathlib.Path(__file__).parent.parent))
 
 from basics.basics.model import BasicsTransformerLM
+from basics.basics.optimizer import AdamW
 from basics.basics.nn_utils import cross_entropy
 
 MODEL_SPECS = {
@@ -63,13 +64,13 @@ def mixed_precision_accumulation():
 def main() -> None:
     parser = argparse.ArgumentParser(description="Benchmark a Basics Transformer forward/backward pass.")
     parser.add_argument("--vocab-size", type=int, default=10_000)
-    parser.add_argument("--context-length", type=int, default=128)
+    parser.add_argument("--context_length", type=int, default=128)
     parser.add_argument("--model_type", choices=("small", "medium"), default="small")
     parser.add_argument("--rope-theta", type=float, default=10_000.0)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--warmup-steps", type=int, default=5)
     parser.add_argument("--steps", type=int, default=10)
-    parser.add_argument("--mode", choices=("forward", "forward-backward"), default="forward-backward")
+    parser.add_argument("--mode", choices=("forward", "backward", "train-step"), default="train-step")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument(
         "--precision",
@@ -77,6 +78,7 @@ def main() -> None:
         default="fp32",
         help="Use full FP32 or CUDA BF16 autocast for the model forward pass.",
     )
+    parser.add_argument("--memory_profile", action="store_true", help="Run memory profiling on benchmarking script")
     args = parser.parse_args()
 
     if args.device == "auto":
@@ -90,7 +92,12 @@ def main() -> None:
         if not torch.cuda.is_bf16_supported():
             parser.error("The selected CUDA device does not support BF16")
 
+    if args.memory_profile:
+        if device.type != "cuda":
+            parser.error("--memory_profile requires --device cuda (or --device auto with CUDA available)")
+
     model = init_model(args, device)
+    optimizer = AdamW(model.parameters())
 
     inputs = torch.randint(high=args.vocab_size,size=(args.batch_size, args.context_length),device=device)
     targets = torch.randint(high=args.vocab_size,size=(args.batch_size, args.context_length),device=device)
@@ -116,7 +123,14 @@ def main() -> None:
         start = timeit.default_timer()
         loss.backward()
         synchronize(device)
-        return timeit.default_timer() - start
+        if args.mode == "backward":
+            return timeit.default_timer() - start
+        del start
+
+        start = timeit.default_timer()
+        optimizer.step()
+        synchronize(device)
+        return timeit.default_timer - start
 
     for _ in range(args.warmup_steps):
         run_step()
@@ -125,7 +139,16 @@ def main() -> None:
         f"model={args.model_type} device={device} precision={args.precision} "
         f"warmups={args.warmup_steps} steps={args.steps}"
     )
+
+    if args.memory_profile:
+        torch.cuda.memory._record_memory_history(max_entries=1000000)
+    
     timings = [run_step() for _ in range(args.steps)]
+
+    if args.memory_profile:
+        torch.cuda.memory._dump_snapshot(f"{args.model_type}-{args.mode}-{args.context_length}-memory_snapshot.pickle")
+        torch.cuda.memory._record_memory_history(enabled=None)
+    
     average = np.mean(timings)
     std_dev = np.std(timings, ddof=1) if len(timings) > 1 else 0.0
     print(f"mode={args.mode}: mean={average * 1000:.3f} ms std={std_dev * 1000:.3f} ms")
