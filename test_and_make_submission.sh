@@ -27,6 +27,8 @@ zip -r "$output_file" . \
     -x '.venv/*' \
     -x '*.bin' \
     -x '*.pt' \
-    -x '*.pth'
+    -x '*.pth' \
+    -x 'outputs/*' \
+    -x 'profiles/*'
 
 echo "All files have been compressed into $output_file"
